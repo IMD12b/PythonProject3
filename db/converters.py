@@ -15,6 +15,7 @@ def order_to_dict(order: Order) -> dict:
         "enterprise_name": order.enterprise.name if order.enterprise else None,
         "enterprise_lat": order.enterprise.lat if order.enterprise else None,
         "enterprise_lon": order.enterprise.lon if order.enterprise else None,
+        "enterprise_address": order.enterprise.address if order.enterprise else None,
     }
 
 

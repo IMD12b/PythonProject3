@@ -7,8 +7,13 @@ from db.memory_db import (
     assign_courier, get_orders_by_courier,
     complete_order, cancel_order, get_order_by_id,
 )
+from db.orders import mark_order_picked_up
 
 courier_orders_router = Router()
+
+
+# handlers/courier/orders.py (или где у тебя эта функция)
+
 @courier_orders_router.message(F.text == "🚚 Мой заказ")
 async def show_my_order(message: Message):
     courier = await get_courier_by_tg_id(message.from_user.id)
@@ -19,29 +24,74 @@ async def show_my_order(message: Message):
     if not courier["is_on_shift"]:
         return await message.answer("⛔ Ты не на смене.")
 
+    # Получаем все заказы курьера
     orders = await get_orders_by_courier(courier["id"])
-    active_order = next((o for o in orders if o["status"] == "🚚 В пути"), None)
 
-    if not active_order:
+    # Фильтруем только те, которые еще не доставлены и не отменены
+    active_orders = [o for o in orders if o["status"] in ["🏃 Едет в ресторан", "🚚 В пути"]]
+
+    if not active_orders:
         return await message.answer("У тебя нет активных заказов.")
 
-    builder = InlineKeyboardBuilder()
-    builder.button(text="✅ Доставлено", callback_data=f"complete_order:{active_order['id']}")   # ← исправлено
-    builder.button(text="❌ Отказаться", callback_data=f"courier_cancel:{active_order['id']}")
-    builder.adjust(2)
-    clean_phone = "".join(c for c in active_order["client_phone"] if c.isdigit() or c == "+")
+    # Проходимся по каждому активному заказу (так как их может быть до 5)
+    for active_order in active_orders:
+        builder = InlineKeyboardBuilder()
 
-    # Создаем ссылку
-    phone_text = f'📞 Клиент: <code>{active_order["client_phone"]}</code>'
+        # Формируем текст сообщения
+        ent_name = active_order.get("enterprise_name", "Ресторан")
+        ent_address = active_order.get("enterprise_address", "Адрес не указан")
+        phone_text = f'📞 Клиент: <code>{active_order["client_phone"]}</code>'
 
-    await message.answer(
-        f"🚚 <b>Твой текущий заказ #{active_order['id']}</b>\n\n"
-        f"🏭 {active_order['enterprise_id']}\n"
-        f"📍 {active_order['address']}\n"
-        f"{phone_text}",
-        reply_markup=builder.as_markup(),
-        parse_mode="HTML"
-    )
+        # --- ЛОГИКА ДЛЯ РАЗНЫХ СТАТУСОВ ---
+        if active_order["status"] == "🏃 Едет в ресторан":
+            # Курьер еще не забрал заказ
+            builder.button(
+                text="📦 Я забрал заказ",
+                callback_data=f"pickup:{active_order['id']}"
+            )
+            builder.button(
+                text="❌ Отказаться",
+                callback_data=f"courier_cancel:{active_order['id']}"
+            )
+            builder.adjust(2)
+
+            text = (
+                f"📦 <b>Заказ #{active_order['id']}</b>\n\n"
+                f"🏢 <b>Забрать из:</b> {ent_name}\n"
+                f"📍 Адрес: {ent_address}\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"👤 <b>Клиент:</b> {active_order['client_name']}\n"
+                f"📍 <b>Куда везти:</b> {active_order['address']}\n"
+                f"{phone_text}\n\n"
+                f"Сначала приезжай в ресторан и нажми кнопку «Забрал»."
+            )
+
+        elif active_order["status"] == "🚚 В пути":
+            # Курьер уже забрал заказ и едет к клиенту
+            builder.button(
+                text="✅ Доставлено",
+                callback_data=f"complete_order:{active_order['id']}"
+            )
+            builder.button(
+                text="❌ Отказаться",
+                callback_data=f"courier_cancel:{active_order['id']}"
+            )
+            builder.adjust(2)
+
+            text = (
+                f"🚚 <b>Заказ #{active_order['id']} В ПУТИ</b>\n\n"
+                f"📍 <b>Куда везти:</b> {active_order['address']}\n"
+                f"👤 Клиент: {active_order['client_name']}\n"
+                f"{phone_text}\n\n"
+                f"Когда отдашь заказ, нажми кнопку «Доставлено»."
+            )
+
+        # Отправляем сообщение по каждому заказу
+        await message.answer(
+            text,
+            reply_markup=builder.as_markup(),
+            parse_mode="HTML"
+        )
 
 
 @courier_orders_router.callback_query(F.data.startswith("take_order:"))
@@ -104,3 +154,18 @@ async def process_courier_cancel(callback: CallbackQuery):
     if await cancel_order(order_id, reason="Отказ курьера"):
         await callback.message.edit_text(f"Заказ #{order_id} отменен и возвращен в пул.")
         await callback.answer("Ты отказался от заказа")
+
+
+@courier_orders_router.callback_query(F.data.startswith("pickup:"))
+async def process_pickup(callback: CallbackQuery):
+    order_id = int(callback.data.split(":")[1])
+
+    # Вызываем нашу новую функцию
+    if await mark_order_picked_up(order_id):
+        await callback.answer("Заказ получен! Теперь вези его клиенту.")
+        await callback.message.edit_text(
+            f"🚚 Заказ #{order_id} теперь в пути.\n\n"
+            f"Нажми «Мой заказ» в меню, чтобы увидеть адрес клиента и кнопку «Доставлено»."
+        )
+    else:
+        await callback.answer("Не удалось обновить статус (возможно, заказ уже забрали).", show_alert=True)

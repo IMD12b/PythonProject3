@@ -104,6 +104,25 @@ async def assign_courier(order_id: int, courier_id: int) -> bool:
         return True
 
 
+async def mark_order_picked_up(order_id: int) -> bool:
+    """
+    Специальная функция: меняет статус заказа на 'В пути' (курьер забрал из ресторана).
+    Возвращает True, если всё прошло успешно.
+    """
+    async with async_session() as session:
+        # Ищем заказ
+        result = await session.execute(select(Order).where(Order.id == order_id))
+        order = result.scalar_one_or_none()
+
+        # Проверяем, что заказ существует и он действительно ждет получения
+        if not order or order.status != "🏃 Едет в ресторан":
+            return False
+
+        order.status = "🚚 В пути"
+        await session.commit()
+        return True
+
+
 async def complete_order(order_id: int) -> bool:
     async with async_session() as session:
         result = await session.execute(
@@ -180,7 +199,8 @@ async def auto_assign_loop(bot: Bot, dispatcher_tg_id: int | None = None):
                     count_res = await session.execute(
                         select(func.count(Order.id)).where(
                             Order.courier_id == c.id,
-                            Order.status == "🚚 В пути"
+                            Order.status == "🚚 В пути" or Order.status =="🏃 Едет в ресторан",
+
                         )
                     )
                     real_load = count_res.scalar()
@@ -224,7 +244,7 @@ async def auto_assign_loop(bot: Bot, dispatcher_tg_id: int | None = None):
                         await session.execute(
                             Order.__table__.update().where(Order.id == order_id).values(
                                 courier_id=courier_id,
-                                status="🚚 В пути",
+                                status="🏃 Едет в ресторан",
                             )
                         )
                         await session.execute(
