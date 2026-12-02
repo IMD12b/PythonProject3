@@ -98,7 +98,7 @@ async def assign_courier(order_id: int, courier_id: int) -> bool:
         if not courier.is_on_shift:
             return False
         order.courier_id = courier.id
-        order.status = "🚚 В пути"
+        order.status = "🏃 Едет в ресторан"
         courier.is_busy = True
         await session.commit()
         return True

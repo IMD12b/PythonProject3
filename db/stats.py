@@ -99,7 +99,7 @@ async def get_orders_stats_for_period(date_from: datetime, date_to: datetime) ->
         delivered = len([o for o in orders if o.status == "✅ Доставлен"])
         cancelled = len([o for o in orders if "❌ Отменен" in o.status])
         # Недоставленные = те, что в ожидании или в пути
-        undelivered = len([o for o in orders if o.status in ["🕒 Ожидает курьера", "🚚 В пути"]])
+        undelivered = len([o for o in orders if o.status in ["🕒 Ожидает курьера", "🚚 В пути","🏃 Едет в ресторан"]])
 
         return {
             "total": len(orders),
